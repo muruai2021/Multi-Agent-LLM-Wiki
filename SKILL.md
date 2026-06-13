@@ -1,8 +1,15 @@
 ---
 name: multi-agent-llm-wiki
-description: 多Agent协作的LLM Wiki知识库管理 — 基于Karpathy的LLM Wiki模式，支持首次用户引导、Ingest/Query/Lint三大操作，由蚁群协作完成。
+description: Use when 需要管理LLM Wiki知识库、构建知识库、查询知识库或检查知识库健康度。蚁群协作模式：Lead协调 → Scout侦察 → Worker执行 → Reviewer审查，支持Ingest/Query/Lint三大操作。
 version: 1.0.0
+author: Muru AI
 license: MIT
+platforms: [linux, macos, windows]
+type: workflow
+metadata:
+  hermes:
+    tags: [multi-agent, llm-wiki, knowledge-base, karpathy, ant-colony, workflow]
+    related_skills: [multi-agent-researcher, multi-agent--skills-factory]
 user-invocable: true
 disable-model-invocation: false
 allowed-tools: Bash, Read, Write, Edit, Glob, Grep, Agent
@@ -169,41 +176,41 @@ config:
 1. ~/.claude/llm-wiki-vault.json 不存在
 2. vault_root 目录不存在
 3. 目录结构不完整（缺少 raw/ 或 wiki/）
+4. 用户明确要求重新初始化
 ```
 
 ### 引导对话流程
 
 ```
-用户: /llm-wiki ingest raw/article.md
+用户: /llm-wiki init
          ↓
-Lead 检测状态
+Lead 检测状态（检查 vault 是否已初始化）
          ↓
 ┌─────────────────────────────────────────┐
-│  📚 首次使用引导                          │
+│  📚 LLM Wiki 初始化                       │
 │                                         │
-│  检测到你首次使用 LLM Wiki，              │
-│  正在为你建立知识库架构...                │
+│  当前项目根目录：                         │
+│  E:\Obsidian\GEO                         │
 │                                         │
-│  请确认知识库存放位置：                   │
+│  是否在此目录初始化知识库？                │
 │                                         │
-│  1️⃣ 使用当前目录                         │
+│  1️⃣ 使用当前目录（推荐）                  │
 │  2️⃣ 指定其他路径                         │
-│  3️⃣ 使用 OneDrive 默认位置               │
 └─────────────────────────────────────────┘
          ↓
-用户选择/输入路径
+用户选择
          ↓
 Lead 验证目录
-         ↓ (不存在)
+         ↓ (目录不存在或用户确认)
 自动创建目录结构
          ↓
 创建模板文件
          ↓
-保存配置文件
+保存配置文件 (~/.claude/llm-wiki-vault.json)
          ↓
 ✅ 初始化完成
          ↓
-继续执行原命令
+继续执行原命令（如 ingest）
 ```
 
 ### 自动创建的目录结构
@@ -221,6 +228,36 @@ vault_root/
 │   └── topics/             # 主题页面
 ├── .claude/                # Claude Code 配置
 └── CLAUDE.md               # Schema 说明
+```
+
+### Lead 初始化指令
+
+```
+你是 LLM Wiki 的主协调者（Lead）。
+
+首次初始化时，执行以下步骤：
+
+1. 检测状态
+   - 读取 ~/.claude/llm-wiki-vault.json
+   - 如果已初始化且 vault_root 存在，询问是否重新初始化
+
+2. 确认路径
+   - 显示当前项目根目录：process.cwd()
+   - 询问用户：是否使用当前目录作为知识库位置
+
+3. 用户选择
+   - 选择 1：使用当前目录初始化
+   - 选择 2：让用户输入其他路径
+   - 选择其他：使用当前目录
+
+4. 初始化
+   - 调用 init.js --path <确认的路径>
+   - 验证目录结构创建成功
+   - 确认配置文件保存成功
+
+5. 继续原命令
+   - 如果用户原本想执行 ingest，继续执行 ingest
+   - 如果只是初始化，输出可用命令列表
 ```
 
 ### 模板文件
@@ -592,6 +629,18 @@ node ~/.claude/skills/multi-agent-llm-wiki/scripts/validate.js
 | 源文件不存在 | 输出 "文件不存在: {path}" |
 | 目录结构缺失 | 自动创建或提示创建 |
 | 配置文件损坏 | 提示重新初始化 |
+
+### 边界场景处理
+
+| 场景 | 处理方式 |
+|------|----------|
+| 用户首次使用（vault未初始化） | 自动触发首次用户引导流程 |
+| 源文件路径为空 | 提示用户输入正确的文件路径 |
+| 源文件格式不支持 | 输出"不支持的文件格式: {ext}"，列出支持的格式 |
+| wiki目录已有同名页面 | 询问用户：覆盖/跳过/版本化 |
+| 查询无结果 | 输出"未找到相关内容"，建议扩大搜索范围 |
+| Lint扫描发现大量问题 | 分批输出，每次最多显示10个问题 |
+| 多文件ingest时部分失败 | 继续处理其他文件，失败文件单独报告 |
 
 ---
 

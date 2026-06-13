@@ -2,6 +2,13 @@
 /**
  * Multi-Agent LLM Wiki - 初始化脚本
  * 支持首次用户引导，自动创建知识库架构
+ *
+ * 用法：
+ *   init.js --path <vault-root>    指定路径并初始化
+ *   init.js --force               使用已有配置重新初始化
+ *   init.js --check               仅检查状态，不初始化
+ *
+ * 注意：此脚本为非交互式。如需交互式引导，请在 Claude Code 中使用 /llm-wiki init 命令
  */
 
 const fs = require('fs');
@@ -135,18 +142,24 @@ function createTemplateFiles(vaultRoot) {
   if (!fs.existsSync(indexPath)) {
     fs.writeFileSync(indexPath, INDEX_TEMPLATE, 'utf-8');
     console.log('  ✓ wiki/index.md');
+  } else {
+    console.log('  ✓ wiki/index.md (已存在)');
   }
 
   const logPath = path.join(vaultRoot, 'wiki', 'log.md');
   if (!fs.existsSync(logPath)) {
     fs.writeFileSync(logPath, LOG_TEMPLATE, 'utf-8');
     console.log('  ✓ wiki/log.md');
+  } else {
+    console.log('  ✓ wiki/log.md (已存在)');
   }
 
   const claudePath = path.join(vaultRoot, 'CLAUDE.md');
   if (!fs.existsSync(claudePath)) {
     fs.writeFileSync(claudePath, CLAUDE_TEMPLATE, 'utf-8');
     console.log('  ✓ CLAUDE.md');
+  } else {
+    console.log('  ✓ CLAUDE.md (已存在)');
   }
 }
 
@@ -172,20 +185,134 @@ function showHelp() {
 📚 Multi-Agent LLM Wiki - 初始化工具
 
 用法:
-  init.js [--path <vault-root>]
+  init.js --path <vault-root>    指定 vault 路径并初始化
+  init.js --force                使用已有配置重新初始化
+  init.js --check                仅检查状态，不初始化
 
 选项:
-  --path <path>    指定 vault 根目录路径
+  --path <path>    指定 vault 根目录路径（必填，除非已有配置）
   --force          强制重新初始化
+  --check          仅检查状态
 
 示例:
   init.js --path C:/Users/Admin/OneDrive/Knowledge
+  init.js --force
 `);
+}
+
+function validateVault(vaultRoot) {
+  const requiredDirs = ['raw', 'wiki'];
+  const requiredFiles = ['wiki/index.md', 'wiki/log.md'];
+
+  const missing = [];
+
+  for (const dir of requiredDirs) {
+    if (!fs.existsSync(path.join(vaultRoot, dir))) {
+      missing.push(`目录: ${dir}/`);
+    }
+  }
+
+  for (const file of requiredFiles) {
+    if (!fs.existsSync(path.join(vaultRoot, file))) {
+      missing.push(`文件: ${file}`);
+    }
+  }
+
+  return {
+    valid: missing.length === 0,
+    missing
+  };
+}
+
+function countFiles(vaultRoot) {
+  let rawCount = 0;
+  let wikiCount = 0;
+  let conceptsCount = 0;
+
+  function countFilesRecursive(dir, extensions) {
+    if (!fs.existsSync(dir)) return;
+    const items = fs.readdirSync(dir, { withFileTypes: true });
+    for (const item of items) {
+      const fullPath = path.join(dir, item.name);
+      if (item.isDirectory()) {
+        countFilesRecursive(fullPath, extensions);
+      } else if (extensions.some(ext => item.name.endsWith(ext))) {
+        rawCount++;
+      }
+    }
+  }
+
+  function countDir(dir, extensions) {
+    if (!fs.existsSync(dir)) return 0;
+    let count = 0;
+    const items = fs.readdirSync(dir, { withFileTypes: true });
+    for (const item of items) {
+      const fullPath = path.join(dir, item.name);
+      if (item.isDirectory()) {
+        count += countDir(fullPath, extensions);
+      } else if (extensions.some(ext => item.name.endsWith(ext))) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  rawCount = countDir(path.join(vaultRoot, 'raw'), ['.md', '.txt', '.pdf', '.html']);
+  wikiCount = countDir(path.join(vaultRoot, 'wiki'), ['.md']);
+  conceptsCount = fs.existsSync(path.join(vaultRoot, 'wiki', 'concepts'))
+    ? countDir(path.join(vaultRoot, 'wiki', 'concepts'), ['.md'])
+    : 0;
+
+  return { rawCount, wikiCount, conceptsCount };
+}
+
+function check(args) {
+  const config = loadConfig();
+
+  if (!config || !config.initialized) {
+    console.log('🔍 Multi-Agent LLM Wiki - Vault 验证\n');
+    console.log('==================================================\n');
+    console.log('⚠️  未初始化\n');
+    console.log('请使用以下命令初始化知识库：');
+    console.log('  /llm-wiki init          # 交互式初始化');
+    console.log('  init.js --path <path>   # 指定路径初始化');
+    console.log('\n当前工作目录: ' + process.cwd());
+    return;
+  }
+
+  const { rawCount, wikiCount, conceptsCount } = countFiles(config.vault_root);
+  const validation = validateVault(config.vault_root);
+
+  console.log('🔍 Multi-Agent LLM Wiki - Vault 验证\n');
+  console.log('==================================================\n');
+  console.log(`📁 Vault: ${config.vault_root}`);
+  console.log(`📅 初始化: ${config.initialized_at}\n`);
+
+  console.log('📂 目录结构:');
+  console.log(`✓ Raw (源文件): ${path.join(config.vault_root, 'raw')}`);
+  console.log(`✓ Wiki (页面): ${path.join(config.vault_root, 'wiki')}`);
+  console.log(`✓ Concepts (概念): ${path.join(config.vault_root, 'wiki', 'concepts')}\n`);
+
+  console.log('📊 统计:');
+  console.log(`  源文件: ${rawCount} 个`);
+  console.log(`  Wiki 页面: ${wikiCount} 个`);
+  console.log(`  概念页面: ${conceptsCount} 个\n`);
+
+  if (!validation.valid) {
+    console.log('⚠️  结构不完整');
+    for (const m of validation.missing) {
+      console.log(`  - ${m}`);
+    }
+    console.log('\n请使用 --force 重新初始化');
+  } else {
+    console.log('==================================================');
+    console.log('✅ Vault 结构完整');
+  }
 }
 
 function init(args) {
   console.log('🚀 Multi-Agent LLM Wiki - 初始化\n');
-  console.log('='.repeat(50));
+  console.log('==================================================');
 
   // 解析参数
   let vaultRoot = null;
@@ -193,7 +320,7 @@ function init(args) {
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--path' && i + 1 < args.length) {
-      vaultRoot = args[i + 1];
+      vaultRoot = path.resolve(args[i + 1]);
       i++;
     } else if (args[i] === '--force') {
       force = true;
@@ -206,25 +333,22 @@ function init(args) {
   // 检查现有配置
   const existingConfig = loadConfig();
 
-  if (existingConfig && existingConfig.initialized && !force) {
-    console.log(`\n✅ 已配置 vault: ${existingConfig.vault_root}`);
-    console.log(`📅 初始化时间: ${existingConfig.initialized_at}`);
-    console.log('\n使用 --force 强制重新初始化');
-    process.exit(0);
-  }
-
-  // 如果没有指定路径，尝试使用当前目录或已有配置
+  // 如果没有指定路径，报错退出（交互式引导由 Claude Code 处理）
   if (!vaultRoot) {
-    if (existingConfig && existingConfig.vault_root) {
-      vaultRoot = existingConfig.vault_root;
-      console.log(`\n📂 使用已有配置: ${vaultRoot}`);
+    if (existingConfig && existingConfig.initialized && !force) {
+      console.log(`\n✅ 已配置 vault: ${existingConfig.vault_root}`);
+      console.log(`📅 初始化时间: ${existingConfig.initialized_at}`);
+      console.log('\n使用 --force 强制重新初始化');
+      console.log('或使用 --path 指定新路径');
+      process.exit(0);
     } else {
-      // 使用当前工作目录
-      vaultRoot = process.cwd().replace(/\/g, '/');
-      console.log(`\n📂 使用当前目录: ${vaultRoot}`);
+      console.log('\n❌ 未指定 --path 参数\n');
+      console.log('请使用以下方式初始化：');
+      console.log('  /llm-wiki init          # 交互式初始化（推荐）');
+      console.log('  init.js --path <path>   # 指定路径初始化\n');
+      showHelp();
+      process.exit(1);
     }
-  } else {
-    vaultRoot = vaultRoot.replace(/\/g, '/');
   }
 
   // 验证或创建目录
@@ -254,4 +378,10 @@ function init(args) {
 }
 
 const args = process.argv.slice(2).filter(a => a !== 'node' && !a.endsWith('init.js'));
-init(args);
+
+// 检查是否有 --check 参数
+if (args.includes('--check')) {
+  check(args);
+} else {
+  init(args);
+}
